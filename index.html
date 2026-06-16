@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice Checker — month-end data-quality review</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --navy:#1E2761; --navy2:#2A356F; --ice:#CADCFC; --paper:#F4F7FC;
+    --ink:#2A2A33; --slate:#5A6B8C; --amber:#E8A33D; --green:#3FA66A; --red:#D9534F;
+    --line:#DDE3EE; --white:#fff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    font-family:"Calibri","Segoe UI",system-ui,sans-serif;
+    color:var(--ink); background:var(--paper);
+    line-height:1.5; -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1080px; margin:0 auto; padding:0 24px}
+
+  /* header */
+  header{background:var(--navy); color:var(--white); padding:38px 0 34px}
+  header .wrap{display:flex; flex-direction:column; gap:6px}
+  .eyebrow{font-size:12px; letter-spacing:.18em; color:var(--ice); text-transform:uppercase}
+  h1{font-family:"Cambria","Georgia",serif; font-weight:700; font-size:32px; margin:2px 0 0}
+  .sub{color:var(--ice); font-size:15px; max-width:60ch}
+
+  main{padding:34px 0 60px}
+
+  /* drop zone */
+  .drop{
+    border:2px dashed #B9C6E4; border-radius:14px; background:var(--white);
+    padding:48px 24px; text-align:center; transition:border-color .15s, background .15s;
+    cursor:pointer;
+  }
+  .drop.over{border-color:var(--navy); background:#EEF3FC}
+  .drop h2{font-family:"Cambria",serif; color:var(--navy); margin:0 0 6px; font-size:21px; font-weight:700}
+  .drop p{margin:4px 0; color:var(--slate); font-size:14px}
+  .drop .btn{
+    display:inline-block; margin-top:16px; background:var(--navy); color:#fff;
+    padding:11px 22px; border-radius:8px; font-weight:600; font-size:14px;
+  }
+  .drop .hint{font-size:12.5px; color:var(--slate); margin-top:14px}
+  input[type=file]{display:none}
+
+  /* summary band */
+  .summary{display:none; margin-top:28px; gap:14px; flex-wrap:wrap}
+  .summary.show{display:flex}
+  .stat{
+    flex:1; min-width:150px; background:var(--white); border:1px solid var(--line);
+    border-radius:12px; padding:18px 20px;
+  }
+  .stat .n{font-family:"Cambria",serif; font-weight:700; font-size:34px; line-height:1}
+  .stat .l{font-size:13px; color:var(--slate); margin-top:6px}
+  .stat.flagged .n{color:var(--red)}
+  .stat.clean .n{color:var(--green)}
+  .stat.total .n{color:var(--navy)}
+
+  /* controls */
+  .controls{display:none; align-items:center; justify-content:space-between; margin:30px 0 12px; gap:14px; flex-wrap:wrap}
+  .controls.show{display:flex}
+  .controls h3{font-family:"Cambria",serif; color:var(--navy); font-size:19px; margin:0}
+  .controls .right{display:flex; gap:10px; align-items:center}
+  .filterbtn{
+    border:1px solid var(--line); background:var(--white); color:var(--slate);
+    padding:7px 13px; border-radius:999px; font-size:13px; cursor:pointer; font-family:inherit;
+  }
+  .filterbtn.active{background:var(--navy); color:#fff; border-color:var(--navy)}
+  .dl{
+    border:1px solid var(--navy); background:var(--white); color:var(--navy);
+    padding:8px 15px; border-radius:8px; font-size:13px; cursor:pointer; font-weight:600; font-family:inherit;
+  }
+
+  /* table */
+  .tablewrap{display:none; background:var(--white); border:1px solid var(--line); border-radius:12px; overflow:hidden}
+  .tablewrap.show{display:block}
+  table{width:100%; border-collapse:collapse; font-size:13.5px}
+  th{background:var(--navy); color:#fff; text-align:left; padding:12px 14px; font-weight:600; font-size:12.5px}
+  td{padding:11px 14px; border-top:1px solid var(--line); vertical-align:top}
+  tr:nth-child(even) td{background:#FAFBFE}
+  .sev{display:inline-block; padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:700; white-space:nowrap}
+  .sev.HIGH{background:#FBE9E8; color:#B23A36}
+  .sev.MEDIUM{background:#FBF3E3; color:#9A6A1E}
+  .sev.LOW{background:#EEF1F6; color:var(--slate)}
+  .reason{color:var(--ink)}
+  .ev{color:var(--slate); font-size:12.5px; margin-top:3px}
+  .idcell{font-variant-numeric:tabular-nums; white-space:nowrap; font-weight:600; color:var(--navy)}
+
+  .empty{display:none; text-align:center; padding:40px; color:var(--slate)}
+  .empty.show{display:block}
+  .err{display:none; margin-top:18px; background:#FBE9E8; border:1px solid #F0C5C2; color:#B23A36; padding:14px 16px; border-radius:10px; font-size:14px}
+  .err.show{display:block}
+
+  footer{color:var(--slate); font-size:12.5px; padding:24px 0 50px; text-align:center}
+  footer code{background:#E7ECF6; padding:1px 6px; border-radius:4px}
+
+  @media (max-width:640px){
+    h1{font-size:26px} .drop{padding:34px 16px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="eyebrow">Mews FinOps · month-end</div>
+    <h1>Invoice Checker</h1>
+    <div class="sub">Drop in the month's invoice export and see the invoices that need a second look — before the books close. Nothing is uploaded; the check runs entirely in your browser.</div>
+  </div>
+</header>
+
+<main>
+<div class="wrap">
+
+  <div id="drop" class="drop">
+    <h2>Drop your invoice file here</h2>
+    <p>Excel (.xlsx) or CSV, with the usual invoice columns</p>
+    <span class="btn">Choose a file</span>
+    <div class="hint">Looks for: a refund marked overdue · an invoice flagged overdue that isn’t past due · the same customer billed twice · a currency that won’t convert</div>
+    <input type="file" id="file" accept=".xlsx,.xls,.csv">
+  </div>
+
+  <div id="err" class="err"></div>
+
+  <div id="summary" class="summary">
+    <div class="stat total"><div class="n" id="s-total">0</div><div class="l">invoices checked</div></div>
+    <div class="stat flagged"><div class="n" id="s-flagged">0</div><div class="l">need a second look</div></div>
+    <div class="stat clean"><div class="n" id="s-clean">0</div><div class="l">no issues found</div></div>
+  </div>
+
+  <div id="controls" class="controls">
+    <h3>Invoices to review</h3>
+    <div class="right">
+      <button class="filterbtn active" data-f="all">All</button>
+      <button class="filterbtn" data-f="HIGH">High only</button>
+      <button class="dl" id="dl">Download list (CSV)</button>
+    </div>
+  </div>
+
+  <div id="tablewrap" class="tablewrap">
+    <table>
+      <thead><tr>
+        <th>Invoice</th><th>Customer</th><th>Amount</th><th>Severity</th><th>What to check</th>
+      </tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <div id="empty" class="empty">
+    <h2 style="color:var(--green); font-family:Cambria,serif">Nothing flagged 🎉</h2>
+    <p>Every invoice passed the checks. Safe to close.</p>
+  </div>
+
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    Runs locally in your browser · figures use USD→EUR 0.86, GBP→EUR 1.17 · close date 31 May 2026.<br>
+    Built as the month-end version of the analysis tool. Replace the rates in the code if they change.
+  </div>
+</footer>
+
+<script>
+// ---- assumptions (kept in one place, mirror the deck) ----
+const FX = { EUR:1, USD:0.86, GBP:1.17 };
+const CLOSE = new Date("2026-05-31");
+const DUP_WINDOW_DAYS = 14;
+
+// ---- helpers ----
+const $ = id => document.getElementById(id);
+function excelDate(v){
+  if(v==null||v==="") return null;
+  if(typeof v==="number"){ // excel serial
+    const d=new Date(Date.UTC(1899,11,30)+v*86400000); return isNaN(d)?null:d;
+  }
+  const d=new Date(v); return isNaN(d)?null:d;
+}
+function num(v){ const n=parseFloat(v); return isNaN(n)?null:n; }
+function fmtEur(localAmount, cur){
+  const r=FX[cur]; if(r==null||localAmount==null) return "—";
+  const eur=localAmount*r;
+  return "€"+Math.round(eur).toLocaleString();
+}
+function col(row, names){ // find first matching column (case/space-insensitive)
+  const keys=Object.keys(row);
+  for(const want of names){
+    const k=keys.find(k=>k.toLowerCase().replace(/[^a-z]/g,"")===want);
+    if(k) return row[k];
+  }
+  return undefined;
+}
+
+// ---- the checks (same logic as the Python validator) ----
+function checkInvoices(rows){
+  const norm = rows.map(r=>({
+    id:        col(r,["invoiceid","invoice","id"]),
+    customer:  col(r,["customername","customer","client"]),
+    custId:    col(r,["customerid"]) ?? col(r,["customername","customer"]),
+    amount:    num(col(r,["amountlocal","amount","value"])),
+    currency:  (col(r,["currency","ccy"])||"").toString().toUpperCase(),
+    status:    (col(r,["status"])||"").toString(),
+    invDate:   excelDate(col(r,["invoicedate"])),
+    dueDate:   excelDate(col(r,["duedate"])),
+    payDate:   excelDate(col(r,["paymentdate"])),
+  }));
+
+  const flags=[];
+  const push=(inv,rule,sev,reason)=>flags.push({id:inv.id,customer:inv.customer,
+    amountEur:fmtEur(inv.amount,inv.currency),sev,rule,reason});
+
+  norm.forEach(inv=>{
+    const st=(inv.status||"").toLowerCase();
+    // 1. refund/discount (negative) cannot be overdue
+    if(inv.amount!=null && inv.amount<0 && st==="overdue")
+      push(inv,"refund_overdue","HIGH",
+        "Negative amount (a refund or discount) is marked ‘Overdue’. A refund isn’t money owed to us, so it can’t be overdue.");
+    // 2. overdue that isn't actually overdue
+    if(st==="overdue" && inv.amount!=null && inv.amount>=0){
+      const paid = inv.payDate!=null;
+      const pastDue = inv.dueDate!=null && inv.dueDate < CLOSE;
+      if(paid || !pastDue)
+        push(inv,"not_overdue","HIGH",
+          paid ? "Marked ‘Overdue’ but it’s already been paid."
+               : "Marked ‘Overdue’ but the due date hasn’t passed yet at month-end.");
+    }
+    // 4. currency without a rate
+    if(inv.currency && FX[inv.currency]==null)
+      push(inv,"bad_currency","MEDIUM",
+        "Currency ‘"+inv.currency+"’ has no exchange rate set, so it can’t be converted.");
+    // 5. paid but no payment date
+    if(st==="paid" && inv.payDate==null)
+      push(inv,"paid_no_date","MEDIUM","Marked ‘Paid’ but there’s no payment date recorded.");
+  });
+
+  // 3. duplicates: same customer + identical amount within window; flag the later one
+  norm.forEach((a,i)=>{
+    if(a.amount==null || a.amount<=0) return;
+    norm.forEach((b,j)=>{
+      if(i===j) return;
+      if(a.custId===b.custId && a.amount===b.amount && a.invDate && b.invDate){
+        const gap=Math.abs((a.invDate-b.invDate)/86400000);
+        if(gap<=DUP_WINDOW_DAYS && a.invDate>b.invDate){
+          push(a,"duplicate","HIGH",
+            "Same customer and exact amount as invoice "+b.id+", "+Math.round(gap)+" days apart — looks like a double-billing.");
+        }
+      }
+    });
+  });
+
+  return {total:norm.length, flags};
+}
+
+// ---- UI wiring ----
+let lastFlags=[];
+function render(result){
+  $("err").classList.remove("show");
+  const flagged=new Set(result.flags.map(f=>f.id)).size;
+  $("s-total").textContent=result.total;
+  $("s-flagged").textContent=flagged;
+  $("s-clean").textContent=result.total-flagged;
+  $("summary").classList.add("show");
+
+  lastFlags=result.flags;
+  if(result.flags.length===0){
+    $("controls").classList.remove("show");
+    $("tablewrap").classList.remove("show");
+    $("empty").classList.add("show");
+    return;
+  }
+  $("empty").classList.remove("show");
+  $("controls").classList.add("show");
+  $("tablewrap").classList.add("show");
+  drawRows("all");
+}
+function drawRows(filter){
+  const tb=$("tbody"); tb.innerHTML="";
+  const order={HIGH:0,MEDIUM:1,LOW:2};
+  const rows=lastFlags
+    .filter(f=>filter==="all"||f.sev===filter)
+    .sort((a,b)=>order[a.sev]-order[b.sev]);
+  rows.forEach(f=>{
+    const tr=document.createElement("tr");
+    tr.innerHTML=
+      '<td class="idcell">'+(f.id??"—")+'</td>'+
+      '<td>'+(f.customer??"—")+'</td>'+
+      '<td>'+f.amountEur+'</td>'+
+      '<td><span class="sev '+f.sev+'">'+f.sev+'</span></td>'+
+      '<td><div class="reason">'+f.reason+'</div></td>';
+    tb.appendChild(tr);
+  });
+}
+function downloadCsv(){
+  const head=["invoice_id","customer","amount_eur","severity","what_to_check"];
+  const lines=[head.join(",")].concat(lastFlags.map(f=>
+    [f.id,f.customer,f.amountEur,f.sev,'"'+(f.reason||"").replace(/"/g,'""')+'"'].join(",")));
+  const blob=new Blob([lines.join("\n")],{type:"text/csv"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob); a.download="invoices_to_review.csv"; a.click();
+}
+
+function handleFile(file){
+  const reader=new FileReader();
+  reader.onload=e=>{
+    try{
+      const data=new Uint8Array(e.target.result);
+      const wb=XLSX.read(data,{type:"array"});
+      // prefer a sheet named like "Invoices", else the first sheet
+      const sheetName=wb.SheetNames.find(n=>/invoice/i.test(n))||wb.SheetNames[0];
+      const rows=XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{defval:""});
+      if(!rows.length) throw new Error("That sheet looks empty.");
+      render(checkInvoices(rows));
+    }catch(err){
+      $("err").textContent="Couldn’t read that file: "+err.message+" — make sure it’s the invoice export (.xlsx or .csv).";
+      $("err").classList.add("show");
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+// drag & drop + click
+const drop=$("drop"), fileInput=$("file");
+drop.addEventListener("click",()=>fileInput.click());
+fileInput.addEventListener("change",e=>{ if(e.target.files[0]) handleFile(e.target.files[0]); });
+["dragenter","dragover"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over");}));
+["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over");}));
+drop.addEventListener("drop",e=>{ if(e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); });
+
+// filters + download
+document.querySelectorAll(".filterbtn").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll(".filterbtn").forEach(x=>x.classList.remove("active"));
+  b.classList.add("active"); drawRows(b.dataset.f);
+}));
+$("dl").addEventListener("click",downloadCsv);
+</script>
+</body>
+</html>
